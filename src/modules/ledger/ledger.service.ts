@@ -671,4 +671,279 @@ export class LedgerService {
       return entry;
     });
   }
+
+  /**
+   * Master Company Statement (All-in-One Comprehensive Ledger)
+   * Aggregates Paddy Purchases, Mill Dispatches/Sales, Mill Payments,
+   * Farmer Payments & Advances, Business Expenses, and Harvester operations.
+   */
+  static async getCompanyMasterStatement(
+    fromDate?: string,
+    toDate?: string,
+    search?: string
+  ) {
+    const dateFilter: { gte?: Date; lte?: Date } = {};
+    if (fromDate) dateFilter.gte = new Date(fromDate);
+    if (toDate) dateFilter.lte = new Date(toDate);
+    const hasDate = Boolean(fromDate || toDate);
+
+    // 1. Fetch Paddy Purchases
+    const purchases = await prisma.paddyPurchase.findMany({
+      where: hasDate ? { purchaseDate: dateFilter } : {},
+      include: { farmer: true },
+      orderBy: { purchaseDate: "desc" },
+    });
+
+    // 2. Fetch Dispatches
+    const dispatches = await prisma.truckDispatch.findMany({
+      where: hasDate ? { dispatchDate: dateFilter } : {},
+      include: { mill: true, contract: true, settlement: true },
+      orderBy: { dispatchDate: "desc" },
+    });
+
+    // 3. Fetch Payments
+    const payments = await prisma.paymentTransaction.findMany({
+      where: hasDate ? { paymentDate: dateFilter } : {},
+      include: { farmer: true, mill: true },
+      orderBy: { paymentDate: "desc" },
+    });
+
+    // 4. Fetch Farmer Advances
+    const advances = await prisma.farmerAdvance.findMany({
+      where: hasDate ? { date: dateFilter } : {},
+      include: { farmer: true },
+      orderBy: { date: "desc" },
+    });
+
+    // 5. Fetch Operating Expenses
+    const expenses = await prisma.businessExpense.findMany({
+      where: hasDate ? { expenseDate: dateFilter } : {},
+      include: { category: true },
+      orderBy: { expenseDate: "desc" },
+    });
+
+    // 6. Fetch Harvester Jobs
+    const harvesterJobs = await prisma.harvesterWork.findMany({
+      where: hasDate ? { workDate: dateFilter } : {},
+      include: { farmer: true, machine: true },
+      orderBy: { workDate: "desc" },
+    });
+
+    let totalPurchasesNpr = new Decimal(0);
+    let totalSalesBilledNpr = new Decimal(0);
+    let totalMillPaymentsReceivedNpr = new Decimal(0);
+    let totalFarmerPaymentsPaidNpr = new Decimal(0);
+    let totalFarmerAdvancesNpr = new Decimal(0);
+    let totalOperatingExpensesNpr = new Decimal(0);
+    let totalHarvesterRevenueNpr = new Decimal(0);
+
+    const items: Array<{
+      id: string;
+      date: Date;
+      category: string;
+      title: string;
+      partyName: string;
+      partyType: string;
+      description: string;
+      inflow: number;
+      outflow: number;
+      amount: number;
+    }> = [];
+
+    // Purchases
+    for (const p of purchases) {
+      const amt = new Decimal(p.totalAmount.toString());
+      totalPurchasesNpr = totalPurchasesNpr.plus(amt);
+      items.push({
+        id: `PCH-${p.id}`,
+        date: p.purchaseDate,
+        category: "PURCHASE",
+        title: `Paddy Purchase (${p.purchaseNumber})`,
+        partyName: p.farmer.name,
+        partyType: "FARMER",
+        description: `${p.sackCount} sacks, Net ${p.netWeightKg} kg (${p.variety ?? "Paddy"}) @ NPR ${p.rate}/${p.rateUnit}`,
+        inflow: 0,
+        outflow: 0,
+        amount: amt.toNumber(),
+      });
+    }
+
+    // Dispatches
+    for (const d of dispatches) {
+      let billed = new Decimal(0);
+      let rateDesc = '';
+      if (d.settlement) {
+        billed = new Decimal(d.settlement.netPayableByMill.toString());
+        rateDesc = `@ NPR ${d.settlement.millRate}/${d.settlement.millRateUnit} (Settled)`;
+      } else if (d.contract) {
+        const rate = new Decimal(d.contract.ratePerKg.toString());
+        const netKg = d.netWeightKg ? new Decimal(d.netWeightKg.toString()) : new Decimal(0);
+        billed = netKg.times(rate);
+        rateDesc = `@ NPR ${rate}/kg (Contract)`;
+      } else {
+        rateDesc = `(Pending Settlement)`;
+      }
+
+      totalSalesBilledNpr = totalSalesBilledNpr.plus(billed);
+      items.push({
+        id: `DSP-${d.id}`,
+        date: d.dispatchDate,
+        category: "MILL_DISPATCH",
+        title: `Paddy Dispatch (${d.dispatchNumber})`,
+        partyName: d.mill.name,
+        partyType: "RICE_MILL",
+        description: `Truck ${d.truckNumber}, Net ${d.netWeightKg ?? 0} kg ${rateDesc}`,
+        inflow: 0,
+        outflow: 0,
+        amount: billed.toNumber(),
+      });
+    }
+
+    // Payments
+    for (const py of payments) {
+      const amt = new Decimal(py.amount.toString());
+      if (py.partyType === "RICE_MILL") {
+        totalMillPaymentsReceivedNpr = totalMillPaymentsReceivedNpr.plus(amt);
+        items.push({
+          id: `PAY-${py.id}`,
+          date: py.paymentDate,
+          category: "MILL_PAYMENT",
+          title: `Mill Payment Received (${py.voucherNumber})`,
+          partyName: py.mill?.name ?? "Rice Mill",
+          partyType: "RICE_MILL",
+          description: `Received via ${py.paymentMode}${py.referenceNumber ? ` (Ref: ${py.referenceNumber})` : ""}${py.notes ? ` - ${py.notes}` : ""}`,
+          inflow: amt.toNumber(),
+          outflow: 0,
+          amount: amt.toNumber(),
+        });
+      } else {
+        totalFarmerPaymentsPaidNpr = totalFarmerPaymentsPaidNpr.plus(amt);
+        items.push({
+          id: `PAY-${py.id}`,
+          date: py.paymentDate,
+          category: "FARMER_PAYMENT",
+          title: `Payment to Farmer (${py.voucherNumber})`,
+          partyName: py.farmer?.name ?? "Farmer",
+          partyType: "FARMER",
+          description: `Paid via ${py.paymentMode}${py.referenceNumber ? ` (Ref: ${py.referenceNumber})` : ""}${py.notes ? ` - ${py.notes}` : ""}`,
+          inflow: 0,
+          outflow: amt.toNumber(),
+          amount: amt.toNumber(),
+        });
+      }
+    }
+
+    // Farmer Advances
+    for (const a of advances) {
+      const amt = new Decimal(a.amount.toString());
+      totalFarmerAdvancesNpr = totalFarmerAdvancesNpr.plus(amt);
+      items.push({
+        id: `ADV-${a.id}`,
+        date: a.date,
+        category: "FARMER_ADVANCE",
+        title: `Advance Given to Farmer`,
+        partyName: a.farmer.name,
+        partyType: "FARMER",
+        description: `Advance cash payment${a.notes ? ` - ${a.notes}` : ""}`,
+        inflow: 0,
+        outflow: amt.toNumber(),
+        amount: amt.toNumber(),
+      });
+    }
+
+    // Business Expenses
+    for (const e of expenses) {
+      const amt = new Decimal(e.amount.toString());
+      totalOperatingExpensesNpr = totalOperatingExpensesNpr.plus(amt);
+      items.push({
+        id: `EXP-${e.id}`,
+        date: e.expenseDate,
+        category: "EXPENSE",
+        title: `Business Expense (${e.category.name})`,
+        partyName: e.paidTo || e.category.name,
+        partyType: "EXPENSE",
+        description: `${e.notes || e.category.name}${e.paidTo ? ` (Paid to: ${e.paidTo})` : ""}`,
+        inflow: 0,
+        outflow: amt.toNumber(),
+        amount: amt.toNumber(),
+      });
+    }
+
+    // Harvester Jobs
+    for (const h of harvesterJobs) {
+      const charge = new Decimal(h.totalCharge.toString());
+      totalHarvesterRevenueNpr = totalHarvesterRevenueNpr.plus(charge);
+      items.push({
+        id: `HRV-${h.id}`,
+        date: h.workDate,
+        category: "HARVESTER",
+        title: `Harvester Service (${h.machine.name})`,
+        partyName: h.farmer.name,
+        partyType: "HARVESTER",
+        description: `${h.durationMinutes ?? h.workQuantity} mins harvest${h.landArea ? ` (${h.landArea})` : ""} - Handling: ${h.chargeHandling}`,
+        inflow: h.chargeHandling === "FARMER_DEDUCTION" ? 0 : charge.toNumber(),
+        outflow: 0,
+        amount: charge.toNumber(),
+      });
+    }
+
+    // Sort chronologically ascending to compute running cash balance
+    items.sort((a, b) => a.date.getTime() - b.date.getTime());
+
+    let runningCash = new Decimal(0);
+    const sortedWithBalance = items.map((item) => {
+      if (item.inflow > 0) {
+        runningCash = runningCash.plus(item.inflow);
+      }
+      if (item.outflow > 0) {
+        runningCash = runningCash.minus(item.outflow);
+      }
+      return {
+        ...item,
+        runningBalance: runningCash.toNumber(),
+      };
+    });
+
+    // If search filter provided, filter the results
+    let finalItems = sortedWithBalance;
+    if (search && search.trim()) {
+      const q = search.toLowerCase().trim();
+      finalItems = finalItems.filter(
+        (i) =>
+          i.title.toLowerCase().includes(q) ||
+          i.partyName.toLowerCase().includes(q) ||
+          i.description.toLowerCase().includes(q) ||
+          i.category.toLowerCase().includes(q)
+      );
+    }
+
+    // Sort descending for display (most recent first)
+    finalItems.reverse();
+
+    const netCashFlow = totalMillPaymentsReceivedNpr
+      .plus(totalHarvesterRevenueNpr)
+      .minus(totalFarmerPaymentsPaidNpr)
+      .minus(totalFarmerAdvancesNpr)
+      .minus(totalOperatingExpensesNpr);
+
+    const netGrossProfit = totalSalesBilledNpr
+      .minus(totalPurchasesNpr)
+      .minus(totalOperatingExpensesNpr);
+
+    return {
+      summary: {
+        totalPurchasesNpr: totalPurchasesNpr.toNumber(),
+        totalSalesBilledNpr: totalSalesBilledNpr.toNumber(),
+        totalMillPaymentsReceivedNpr: totalMillPaymentsReceivedNpr.toNumber(),
+        totalFarmerPaymentsPaidNpr: totalFarmerPaymentsPaidNpr.toNumber(),
+        totalFarmerAdvancesNpr: totalFarmerAdvancesNpr.toNumber(),
+        totalOperatingExpensesNpr: totalOperatingExpensesNpr.toNumber(),
+        totalHarvesterRevenueNpr: totalHarvesterRevenueNpr.toNumber(),
+        netCashFlowNpr: netCashFlow.toNumber(),
+        netGrossProfitNpr: netGrossProfit.toNumber(),
+        totalTransactionsCount: items.length,
+      },
+      items: finalItems,
+    };
+  }
 }

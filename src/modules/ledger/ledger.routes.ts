@@ -25,7 +25,10 @@ router.get(
   LedgerController.getMillStatement
 );
 
-// 3. Manual Journal Adjustments (Owner / Manager only)
+// 3. Company Master Ledger
+router.get('/company/statement', LedgerController.getCompanyStatement);
+
+// 4. Manual Journal Adjustments (Owner / Manager only)
 router.post(
   '/adjustments',
   authorize([Role.OWNER, Role.MANAGER]),

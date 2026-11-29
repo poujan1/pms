@@ -70,8 +70,8 @@ export class FarmerService {
         data: {
           code: input.code,
           name: input.name,
-          phone: input.phone,
-          locality: input.locality,
+          phone: input.phone?.trim() || null,
+          locality: input.locality?.trim() || null,
           openingBalance: input.openingBalance,
           openingDate: input.openingDate ? new Date(input.openingDate) : new Date(),
         },
@@ -116,8 +116,8 @@ export class FarmerService {
         data: {
           ...(input.code ? { code: input.code } : {}),
           ...(input.name ? { name: input.name } : {}),
-          ...(input.phone ? { phone: input.phone } : {}),
-          ...(input.locality ? { locality: input.locality } : {}),
+          ...(input.phone !== undefined ? { phone: input.phone?.trim() || null } : {}),
+          ...(input.locality !== undefined ? { locality: input.locality?.trim() || null } : {}),
           ...(input.openingBalance !== undefined
             ? { openingBalance: new Prisma.Decimal(input.openingBalance) }
             : {}),

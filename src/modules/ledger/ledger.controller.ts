@@ -41,6 +41,20 @@ export class LedgerController {
     }
   }
 
+  static async getCompanyStatement(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { fromDate, toDate, search } = req.query as {
+        fromDate?: string;
+        toDate?: string;
+        search?: string;
+      };
+      const statement = await LedgerService.getCompanyMasterStatement(fromDate, toDate, search);
+      return sendResponse({ res, data: statement });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async createAdjustment(req: Request, res: Response, next: NextFunction) {
     try {
       const adjustment = await LedgerService.createAdjustment(req.body, req.user!.id);

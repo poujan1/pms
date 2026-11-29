@@ -41,8 +41,8 @@ model Farmer {
   id             String               @id @default(uuid())
   code           String               @unique // e.g. FMR-001
   name           String
-  phone          String
-  locality       String
+  phone          String?
+  locality       String?
   openingBalance Decimal              @default(0) @db.Decimal(14, 2) // +ve: Farmer owed, -ve: Advance/Overpaid
   openingDate    DateTime?
   purchases      PaddyPurchase[]
@@ -116,6 +116,7 @@ model HarvesterMachine {
 enum RateUnit {
   KG
   QUINTAL // 100 kg
+  MAN // 40 kg
 }
 
 model PaddyPurchase {

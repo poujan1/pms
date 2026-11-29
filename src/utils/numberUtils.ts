@@ -19,13 +19,17 @@ export function calculateNetWeight(grossKg: number | string, tareKg: number | st
 export function calculatePurchaseAmount(
   netWeightKg: Decimal | number | string,
   rate: Decimal | number | string,
-  rateUnit: 'KG' | 'QUINTAL'
+  rateUnit: 'KG' | 'QUINTAL' | 'MAN'
 ): Decimal {
   const net = new Decimal(netWeightKg);
   const r = new Decimal(rate);
   if (rateUnit === 'QUINTAL') {
     // 1 quintal = 100 kg
     return round(net.dividedBy(100).times(r), 2);
+  }
+  if (rateUnit === 'MAN') {
+    // 1 man = 40 kg
+    return round(net.dividedBy(40).times(r), 2);
   }
   return round(net.times(r), 2);
 }
