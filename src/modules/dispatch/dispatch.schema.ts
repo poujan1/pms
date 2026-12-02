@@ -24,9 +24,13 @@ export const createDispatchSchema = z.object({
 });
 
 export const updateDispatchSchema = z.object({
+  dispatchDate: z.string().optional().nullable(),
   truckNumber: z.string().min(1).optional(),
   driverName: z.string().min(1).optional(),
   driverPhone: z.string().optional().nullable(),
+  totalSacks: z.number().int().positive('Total sacks must be at least 1').optional(),
+  grossWeightKg: z.number().positive('Gross weight must be positive').optional(),
+  tareWeightKg: z.number().min(0, 'Tare weight cannot be negative').optional(),
   transportCost: z.number().min(0).optional(),
   loadingLaborCost: z.number().min(0).optional(),
   otherExpenses: z.number().min(0).optional(),

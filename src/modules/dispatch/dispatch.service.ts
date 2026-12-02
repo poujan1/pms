@@ -141,20 +141,64 @@ export class DispatchService {
   }
 
   static async update(id: string, input: UpdateDispatchInput) {
-    await this.getById(id);
-    return prisma.truckDispatch.update({
-      where: { id },
-      data: {
-        ...(input.truckNumber ? { truckNumber: input.truckNumber } : {}),
-        ...(input.driverName ? { driverName: input.driverName } : {}),
-        ...(input.driverPhone !== undefined
-          ? { driverPhone: input.driverPhone && input.driverPhone.trim().length > 0 ? input.driverPhone.trim() : null }
-          : {}),
-        ...(input.transportCost !== undefined ? { transportCost: input.transportCost } : {}),
-        ...(input.loadingLaborCost !== undefined ? { loadingLaborCost: input.loadingLaborCost } : {}),
-        ...(input.otherExpenses !== undefined ? { otherExpenses: input.otherExpenses } : {}),
-        ...(input.notes !== undefined ? { notes: input.notes } : {}),
-      },
+    const existing = await this.getById(id);
+
+    const hasWeightUpdate =
+      input.grossWeightKg !== undefined || input.tareWeightKg !== undefined;
+    let newGross = Number(existing.grossWeightKg);
+    let newTare = Number(existing.tareWeightKg);
+    let newNet = new Decimal(existing.netWeightKg.toString());
+
+    if (hasWeightUpdate) {
+      newGross = input.grossWeightKg ?? newGross;
+      newTare = input.tareWeightKg ?? newTare;
+      newNet = calculateNetWeight(newGross, newTare);
+      if (newNet.lte(0)) {
+        throw new BadRequestError('Net weight (gross - tare) must be greater than 0 kg');
+      }
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const updated = await tx.truckDispatch.update({
+        where: { id },
+        data: {
+          ...(input.dispatchDate ? { dispatchDate: new Date(input.dispatchDate) } : {}),
+          ...(input.truckNumber ? { truckNumber: input.truckNumber } : {}),
+          ...(input.driverName ? { driverName: input.driverName } : {}),
+          ...(input.driverPhone !== undefined
+            ? {
+                driverPhone:
+                  input.driverPhone && input.driverPhone.trim().length > 0
+                    ? input.driverPhone.trim()
+                    : null,
+              }
+            : {}),
+          ...(input.totalSacks !== undefined ? { totalSacks: input.totalSacks } : {}),
+          ...(hasWeightUpdate
+            ? {
+                grossWeightKg: newGross,
+                tareWeightKg: newTare,
+                netWeightKg: newNet.toNumber(),
+              }
+            : {}),
+          ...(input.transportCost !== undefined ? { transportCost: input.transportCost } : {}),
+          ...(input.loadingLaborCost !== undefined ? { loadingLaborCost: input.loadingLaborCost } : {}),
+          ...(input.otherExpenses !== undefined ? { otherExpenses: input.otherExpenses } : {}),
+          ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        },
+      });
+
+      // Keep settlement shortageWeightKg synchronized if weights were corrected after reconciliation
+      if (hasWeightUpdate && existing.settlement) {
+        const receivedKg = new Decimal(existing.settlement.receivedWeightKg.toString());
+        const updatedShortage = newNet.minus(receivedKg).toDecimalPlaces(3).toNumber();
+        await tx.millSettlement.update({
+          where: { id: existing.settlement.id },
+          data: { shortageWeightKg: updatedShortage },
+        });
+      }
+
+      return updated;
     });
   }
 
