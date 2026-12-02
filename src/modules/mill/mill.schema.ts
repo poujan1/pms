@@ -1,12 +1,14 @@
 import { z } from 'zod';
+import { BuyerCategory } from '@prisma/client';
 
 export const createMillSchema = z.object({
-  code: z.string().trim().min(1, 'Mill code is required').max(50),
-  name: z.string().trim().min(2, 'Mill name is required').max(100),
+  code: z.string().trim().min(1, 'Buyer/Mill code is required').max(50),
+  name: z.string().trim().min(2, 'Name is required').max(100),
+  buyerType: z.nativeEnum(BuyerCategory).default(BuyerCategory.RICE_MILL),
   contactPerson: z.string().trim().optional().nullable(),
-  phone: z.string().trim().min(5, 'Phone must be at least 5 characters').max(20),
-  location: z.string().trim().min(1, 'Location is required').max(100),
-  openingBalance: z.coerce.number().default(0), // +ve: Mill owes us, -ve: Advance
+  phone: z.string().trim().max(20).optional().nullable(),
+  location: z.string().trim().max(100).optional().nullable(),
+  openingBalance: z.coerce.number().default(0), // +ve: Buyer/Mill owes us, -ve: Advance
 });
 
 export const updateMillSchema = createMillSchema.partial();

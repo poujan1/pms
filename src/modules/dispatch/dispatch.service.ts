@@ -24,7 +24,7 @@ export class DispatchService {
       where,
       orderBy: { dispatchDate: 'desc' },
       include: {
-        mill: { select: { id: true, name: true, code: true } },
+        mill: { select: { id: true, name: true, code: true, buyerType: true } },
         contract: true,
         allocations: {
           include: {

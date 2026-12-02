@@ -67,9 +67,10 @@ export class MillService {
         data: {
           code: input.code,
           name: input.name,
+          buyerType: input.buyerType ?? 'RICE_MILL',
           contactPerson: input.contactPerson,
-          phone: input.phone,
-          location: input.location,
+          phone: input.phone && input.phone.trim().length > 0 ? input.phone.trim() : null,
+          location: input.location && input.location.trim().length > 0 ? input.location.trim() : null,
           openingBalance: input.openingBalance,
         },
       });
@@ -112,9 +113,14 @@ export class MillService {
         data: {
           ...(input.code ? { code: input.code } : {}),
           ...(input.name ? { name: input.name } : {}),
+          ...(input.buyerType ? { buyerType: input.buyerType } : {}),
           ...(input.contactPerson !== undefined ? { contactPerson: input.contactPerson } : {}),
-          ...(input.phone ? { phone: input.phone } : {}),
-          ...(input.location ? { location: input.location } : {}),
+          ...(input.phone !== undefined
+            ? { phone: input.phone && input.phone.trim().length > 0 ? input.phone.trim() : null }
+            : {}),
+          ...(input.location !== undefined
+            ? { location: input.location && input.location.trim().length > 0 ? input.location.trim() : null }
+            : {}),
           ...(input.openingBalance !== undefined
             ? { openingBalance: new Prisma.Decimal(input.openingBalance) }
             : {}),
