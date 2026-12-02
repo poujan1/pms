@@ -86,12 +86,28 @@ export class PurchaseService {
       throw new ConflictError(`Purchase number '${input.purchaseNumber}' is already in use`);
     }
 
-    const netWeight = calculateNetWeight(input.grossWeightKg, input.sackTareWeightKg);
-    if (netWeight.isZero()) {
-      throw new BadRequestError('Net weight cannot be zero');
+    const grossWeight = input.grossWeightKg ?? 0;
+    const tareWeight = grossWeight > 0 ? (input.sackTareWeightKg ?? 0) : 0;
+    const isSackBased = grossWeight <= 0;
+    const netWeight = isSackBased
+      ? new Decimal(0)
+      : calculateNetWeight(grossWeight, tareWeight);
+
+    if (!isSackBased && netWeight.isZero()) {
+      throw new BadRequestError('Net weight cannot be zero when gross weight is specified');
     }
 
-    const totalAmount = calculatePurchaseAmount(netWeight, input.rate, input.rateUnit);
+    const effectiveRateUnit = isSackBased
+      ? 'SACK'
+      : input.rateUnit === 'SACK'
+        ? 'KG'
+        : input.rateUnit;
+    const totalAmount = calculatePurchaseAmount(
+      netWeight,
+      input.rate,
+      effectiveRateUnit,
+      input.sackCount
+    );
     const purchaseDate = input.purchaseDate ? new Date(input.purchaseDate) : new Date();
 
     return prisma.$transaction(async (tx) => {
@@ -104,11 +120,11 @@ export class PurchaseService {
           variety: input.variety,
           fieldLocation: input.fieldLocation,
           sackCount: input.sackCount,
-          grossWeightKg: input.grossWeightKg,
-          sackTareWeightKg: input.sackTareWeightKg,
+          grossWeightKg: grossWeight,
+          sackTareWeightKg: tareWeight,
           netWeightKg: netWeight.toNumber(),
           rate: input.rate,
-          rateUnit: input.rateUnit,
+          rateUnit: effectiveRateUnit,
           totalAmount: totalAmount.toNumber(),
           notes: input.notes,
           createdById: userId,
@@ -122,6 +138,7 @@ export class PurchaseService {
           purchaseId: purchase.id,
           initialWeightKg: netWeight.toNumber(),
           remainingWeightKg: netWeight.toNumber(),
+          isExhausted: isSackBased,
         },
       });
 
@@ -147,7 +164,9 @@ export class PurchaseService {
           balanceAfter: newBalance,
           referenceType: 'PURCHASE',
           referenceId: purchase.id,
-          description: `Paddy Purchase (${input.sackCount} sacks, Net ${netWeight} kg @ NPR ${input.rate}/${input.rateUnit})`,
+          description: isSackBased
+            ? `Paddy Purchase (${input.sackCount} sacks @ NPR ${input.rate}/SACK)`
+            : `Paddy Purchase (${input.sackCount} sacks, Net ${netWeight} kg @ NPR ${input.rate}/${effectiveRateUnit})`,
         },
       });
 
@@ -239,11 +258,25 @@ export class PurchaseService {
 
     return prisma.$transaction(async (tx) => {
       const grossWeight = input.grossWeightKg ?? Number(existing.grossWeightKg);
-      const tareWeight = input.sackTareWeightKg ?? Number(existing.sackTareWeightKg);
-      const netWeight = calculateNetWeight(grossWeight, tareWeight);
+      const tareWeight = grossWeight > 0 ? (input.sackTareWeightKg ?? Number(existing.sackTareWeightKg)) : 0;
+      const isSackBased = grossWeight <= 0;
+      const netWeight = isSackBased
+        ? new Decimal(0)
+        : calculateNetWeight(grossWeight, tareWeight);
+      const sackCount = input.sackCount ?? existing.sackCount;
       const rate = input.rate ?? Number(existing.rate);
-      const rateUnit = input.rateUnit ?? existing.rateUnit;
-      const totalAmount = calculatePurchaseAmount(netWeight, rate, rateUnit);
+      const requestedUnit = input.rateUnit ?? existing.rateUnit;
+      const effectiveRateUnit = isSackBased
+        ? 'SACK'
+        : requestedUnit === 'SACK'
+          ? 'KG'
+          : requestedUnit;
+      const totalAmount = calculatePurchaseAmount(
+        netWeight,
+        rate,
+        effectiveRateUnit,
+        sackCount
+      );
       const newFarmerId = input.farmerId ?? existing.farmerId;
       const purchaseDate = input.purchaseDate ? new Date(input.purchaseDate) : existing.purchaseDate;
 
@@ -253,12 +286,12 @@ export class PurchaseService {
           farmerId: newFarmerId,
           variety: input.variety ?? existing.variety,
           fieldLocation: input.fieldLocation ?? existing.fieldLocation,
-          sackCount: input.sackCount ?? existing.sackCount,
+          sackCount,
           grossWeightKg: grossWeight,
           sackTareWeightKg: tareWeight,
           netWeightKg: netWeight.toNumber(),
           rate,
-          rateUnit,
+          rateUnit: effectiveRateUnit,
           totalAmount: totalAmount.toNumber(),
           notes: input.notes !== undefined ? input.notes : existing.notes,
           purchaseDate,
@@ -289,7 +322,9 @@ export class PurchaseService {
             farmerId: newFarmerId,
             transactionDate: purchaseDate,
             amount: new Prisma.Decimal(totalAmount.toNumber()),
-            description: `Paddy Purchase (${updated.sackCount} sacks, Net ${netWeight} kg @ NPR ${rate}/${rateUnit}) [Updated]`,
+            description: isSackBased
+              ? `Paddy Purchase (${updated.sackCount} sacks @ NPR ${rate}/SACK) [Updated]`
+              : `Paddy Purchase (${updated.sackCount} sacks, Net ${netWeight} kg @ NPR ${rate}/${effectiveRateUnit}) [Updated]`,
           },
         });
       }

@@ -61,13 +61,18 @@ export class ReportService {
       totalAcceptedByMillsKg = totalAcceptedByMillsKg.plus(s.finalAcceptedKg.toString());
     }
 
-    // 4. Total Expenses
+    // 4. Total Expenses vs Miscellaneous Money Received
     const expenses = await prisma.businessExpense.findMany({
-      select: { amount: true },
+      select: { amount: true, entryType: true },
     });
     let totalOperatingExpensesNpr = new Decimal(0);
+    let totalMiscIncomeNpr = new Decimal(0);
     for (const e of expenses) {
-      totalOperatingExpensesNpr = totalOperatingExpensesNpr.plus(e.amount.toString());
+      if (e.entryType === 'INCOME') {
+        totalMiscIncomeNpr = totalMiscIncomeNpr.plus(e.amount.toString());
+      } else {
+        totalOperatingExpensesNpr = totalOperatingExpensesNpr.plus(e.amount.toString());
+      }
     }
 
     // 6. Outstanding Farmer Liabilities & Mill Receivables
@@ -94,15 +99,13 @@ export class ReportService {
       }
     }
 
-    const mills = await prisma.riceMill.findMany({ select: { id: true } });
+    // Use exact same logic as Mill Ledger Summary (includes opening balances + chronological recalculation)
+    const millsSummary = await LedgerService.getAllMillsLedgerSummary();
     let totalMillReceivableNpr = new Decimal(0);
-    for (const m of mills) {
-      const lastEntry = await prisma.ledgerEntry.findFirst({
-        where: { partyType: 'RICE_MILL', millId: m.id },
-        orderBy: { transactionDate: 'desc' },
-      });
-      if (lastEntry && new Decimal(lastEntry.balanceAfter.toString()).isPositive()) {
-        totalMillReceivableNpr = totalMillReceivableNpr.plus(lastEntry.balanceAfter.toString());
+    for (const m of millsSummary) {
+      const due = m.remainingDueNpr > 0 ? m.remainingDueNpr : (m.currentReceivable > 0 ? m.currentReceivable : 0);
+      if (due > 0) {
+        totalMillReceivableNpr = totalMillReceivableNpr.plus(due);
       }
     }
 
@@ -119,6 +122,7 @@ export class ReportService {
         totalPurchaseCostNpr: totalPurchaseCostNpr.toNumber(),
         totalMillRevenueNpr: totalMillSettlementNpr.toNumber(),
         totalOperatingExpensesNpr: totalOperatingExpensesNpr.toNumber(),
+        totalMiscIncomeNpr: totalMiscIncomeNpr.toNumber(),
         totalDispatchExpensesNpr: totalDispatchExpensesNpr.toNumber(),
         totalFarmerLiabilitiesNpr: totalFarmerRemainingDueNpr.toNumber(),
         totalMillReceivablesNpr: totalMillReceivableNpr.toNumber(),

@@ -358,6 +358,7 @@ export class LedgerService {
         id: mill.id,
         code: mill.code,
         name: mill.name,
+        buyerType: mill.buyerType,
         contactPerson: mill.contactPerson,
         phone: mill.phone,
         location: mill.location,
@@ -560,6 +561,7 @@ export class LedgerService {
         millId: m.id,
         code: m.code,
         name: m.name,
+        buyerType: m.buyerType,
         phone: m.phone,
         location: m.location,
         openingBalance: Number(m.openingBalance),
@@ -735,6 +737,7 @@ export class LedgerService {
     let totalFarmerPaymentsPaidNpr = new Decimal(0);
     let totalFarmerAdvancesNpr = new Decimal(0);
     let totalOperatingExpensesNpr = new Decimal(0);
+    let totalMiscIncomeNpr = new Decimal(0);
     let totalHarvesterRevenueNpr = new Decimal(0);
 
     const items: Array<{
@@ -754,6 +757,7 @@ export class LedgerService {
     for (const p of purchases) {
       const amt = new Decimal(p.totalAmount.toString());
       totalPurchasesNpr = totalPurchasesNpr.plus(amt);
+      const isSackOnly = p.rateUnit === "SACK" || Number(p.netWeightKg) <= 0;
       items.push({
         id: `PCH-${p.id}`,
         date: p.purchaseDate,
@@ -761,7 +765,9 @@ export class LedgerService {
         title: `Paddy Purchase (${p.purchaseNumber})`,
         partyName: p.farmer.name,
         partyType: "FARMER",
-        description: `${p.sackCount} sacks, Net ${p.netWeightKg} kg (${p.variety ?? "Paddy"}) @ NPR ${p.rate}/${p.rateUnit}`,
+        description: isSackOnly
+          ? `${p.sackCount} sacks (${p.variety ?? "Paddy"}) @ NPR ${p.rate}/SACK`
+          : `${p.sackCount} sacks, Net ${p.netWeightKg} kg (${p.variety ?? "Paddy"}) @ NPR ${p.rate}/${p.rateUnit}`,
         inflow: 0,
         outflow: 0,
         amount: amt.toNumber(),
@@ -851,22 +857,39 @@ export class LedgerService {
       });
     }
 
-    // Business Expenses
+    // Business Expenses & Misc Money Received
     for (const e of expenses) {
       const amt = new Decimal(e.amount.toString());
-      totalOperatingExpensesNpr = totalOperatingExpensesNpr.plus(amt);
-      items.push({
-        id: `EXP-${e.id}`,
-        date: e.expenseDate,
-        category: "EXPENSE",
-        title: `Business Expense (${e.category.name})`,
-        partyName: e.paidTo || e.category.name,
-        partyType: "EXPENSE",
-        description: `${e.notes || e.category.name}${e.paidTo ? ` (Paid to: ${e.paidTo})` : ""}`,
-        inflow: 0,
-        outflow: amt.toNumber(),
-        amount: amt.toNumber(),
-      });
+      const isIncome = e.entryType === "INCOME";
+      if (isIncome) {
+        totalMiscIncomeNpr = totalMiscIncomeNpr.plus(amt);
+        items.push({
+          id: `INC-${e.id}`,
+          date: e.expenseDate,
+          category: "MISC_INCOME",
+          title: `Money Received (${e.category.name})`,
+          partyName: e.paidTo || e.category.name,
+          partyType: "INCOME",
+          description: `${e.notes || e.category.name}${e.paidTo ? ` (From: ${e.paidTo})` : ""}`,
+          inflow: amt.toNumber(),
+          outflow: 0,
+          amount: amt.toNumber(),
+        });
+      } else {
+        totalOperatingExpensesNpr = totalOperatingExpensesNpr.plus(amt);
+        items.push({
+          id: `EXP-${e.id}`,
+          date: e.expenseDate,
+          category: "EXPENSE",
+          title: `Business Expense (${e.category.name})`,
+          partyName: e.paidTo || e.category.name,
+          partyType: "EXPENSE",
+          description: `${e.notes || e.category.name}${e.paidTo ? ` (Paid to: ${e.paidTo})` : ""}`,
+          inflow: 0,
+          outflow: amt.toNumber(),
+          amount: amt.toNumber(),
+        });
+      }
     }
 
     // Harvester Jobs
@@ -921,12 +944,14 @@ export class LedgerService {
     finalItems.reverse();
 
     const netCashFlow = totalMillPaymentsReceivedNpr
+      .plus(totalMiscIncomeNpr)
       .plus(totalHarvesterRevenueNpr)
       .minus(totalFarmerPaymentsPaidNpr)
       .minus(totalFarmerAdvancesNpr)
       .minus(totalOperatingExpensesNpr);
 
     const netGrossProfit = totalSalesBilledNpr
+      .plus(totalMiscIncomeNpr)
       .minus(totalPurchasesNpr)
       .minus(totalOperatingExpensesNpr);
 
@@ -938,6 +963,7 @@ export class LedgerService {
         totalFarmerPaymentsPaidNpr: totalFarmerPaymentsPaidNpr.toNumber(),
         totalFarmerAdvancesNpr: totalFarmerAdvancesNpr.toNumber(),
         totalOperatingExpensesNpr: totalOperatingExpensesNpr.toNumber(),
+        totalMiscIncomeNpr: totalMiscIncomeNpr.toNumber(),
         totalHarvesterRevenueNpr: totalHarvesterRevenueNpr.toNumber(),
         netCashFlowNpr: netCashFlow.toNumber(),
         netGrossProfitNpr: netGrossProfit.toNumber(),

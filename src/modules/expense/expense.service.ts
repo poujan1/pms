@@ -1,7 +1,7 @@
 import { prisma } from '../../config/database';
 import { CreateCategoryInput, CreateExpenseInput, UpdateExpenseInput } from './expense.schema';
 import { NotFoundError, ConflictError } from '../../utils/appError';
-import { Prisma } from '@prisma/client';
+import { Prisma, ExpenseEntryType } from '@prisma/client';
 import { Decimal } from 'decimal.js';
 
 export class ExpenseService {
@@ -26,12 +26,14 @@ export class ExpenseService {
 
   static async listExpenses(params?: {
     categoryId?: string;
+    entryType?: ExpenseEntryType;
     fromDate?: string;
     toDate?: string;
     search?: string;
   }) {
     const where: Prisma.BusinessExpenseWhereInput = {
       ...(params?.categoryId ? { categoryId: params.categoryId } : {}),
+      ...(params?.entryType ? { entryType: params.entryType } : {}),
       ...(params?.fromDate || params?.toDate
         ? {
             expenseDate: {
@@ -61,8 +63,13 @@ export class ExpenseService {
     });
   }
 
-  static async getExpenseSummary(params?: { fromDate?: string; toDate?: string }) {
+  static async getExpenseSummary(params?: {
+    fromDate?: string;
+    toDate?: string;
+    entryType?: ExpenseEntryType;
+  }) {
     const where: Prisma.BusinessExpenseWhereInput = {
+      ...(params?.entryType ? { entryType: params.entryType } : {}),
       ...(params?.fromDate || params?.toDate
         ? {
             expenseDate: {
@@ -79,25 +86,42 @@ export class ExpenseService {
     });
 
     let totalExpenseNpr = new Decimal(0);
+    let totalIncomeNpr = new Decimal(0);
+    let expenseCount = 0;
+    let incomeCount = 0;
+
     const categoryMap = new Map<
       string,
-      { categoryId: string; categoryName: string; totalAmount: Decimal; count: number }
+      {
+        categoryId: string;
+        categoryName: string;
+        entryType: string;
+        totalAmount: Decimal;
+        count: number;
+      }
     >();
 
     for (const e of expenses) {
       const amt = new Decimal(e.amount.toString());
-      totalExpenseNpr = totalExpenseNpr.plus(amt);
+      if (e.entryType === 'INCOME') {
+        totalIncomeNpr = totalIncomeNpr.plus(amt);
+        incomeCount += 1;
+      } else {
+        totalExpenseNpr = totalExpenseNpr.plus(amt);
+        expenseCount += 1;
+      }
 
-      const catId = e.categoryId;
+      const key = `${e.categoryId}:${e.entryType}`;
       const catName = e.category.name;
-      const existing = categoryMap.get(catId);
+      const existing = categoryMap.get(key);
       if (existing) {
         existing.totalAmount = existing.totalAmount.plus(amt);
         existing.count += 1;
       } else {
-        categoryMap.set(catId, {
-          categoryId: catId,
+        categoryMap.set(key, {
+          categoryId: e.categoryId,
           categoryName: catName,
+          entryType: e.entryType,
           totalAmount: amt,
           count: 1,
         });
@@ -108,6 +132,7 @@ export class ExpenseService {
       .map((c) => ({
         categoryId: c.categoryId,
         categoryName: c.categoryName,
+        entryType: c.entryType,
         totalAmount: c.totalAmount.toNumber(),
         count: c.count,
       }))
@@ -115,7 +140,11 @@ export class ExpenseService {
 
     return {
       totalExpenseNpr: totalExpenseNpr.toNumber(),
+      totalIncomeNpr: totalIncomeNpr.toNumber(),
+      netMiscCashFlowNpr: totalIncomeNpr.minus(totalExpenseNpr).toNumber(),
       totalCount: expenses.length,
+      expenseCount,
+      incomeCount,
       categoryBreakdown: breakdown,
     };
   }
@@ -148,6 +177,7 @@ export class ExpenseService {
     return prisma.businessExpense.create({
       data: {
         categoryId,
+        entryType: input.entryType ?? 'EXPENSE',
         expenseDate,
         amount: input.amount,
         paidTo: input.paidTo,
@@ -189,6 +219,7 @@ export class ExpenseService {
       where: { id },
       data: {
         ...(categoryId ? { categoryId } : {}),
+        ...(input.entryType !== undefined ? { entryType: input.entryType } : {}),
         ...(input.amount !== undefined ? { amount: input.amount } : {}),
         ...(input.paidTo !== undefined ? { paidTo: input.paidTo } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
