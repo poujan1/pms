@@ -21,5 +21,14 @@ export const logHarvesterWorkSchema = z.object({
   notes: z.string().optional().nullable(),
 });
 
+export const updateHarvesterWorkSchema = z.object({
+  workDate: z.string().optional().nullable(),
+  landArea: z.string().optional().nullable(),
+  durationMinutes: z.number().int().positive('Duration in minutes must be > 0').optional(),
+  hourlyRate: z.number().positive('Hourly rate must be > 0').optional(),
+  notes: z.string().optional().nullable(),
+});
+
 export type CreateMachineInput = z.infer<typeof createMachineSchema>;
 export type LogHarvesterWorkInput = z.infer<typeof logHarvesterWorkSchema>;
+export type UpdateHarvesterWorkInput = z.infer<typeof updateHarvesterWorkSchema>;

@@ -109,81 +109,34 @@ export class DispatchService {
     }
 
     const netWeight = calculateNetWeight(input.grossWeightKg, input.tareWeightKg);
-
-    // Sum of allocated kg must match or be reasonable vs net weight
-    let totalAllocatedKg = new Decimal(0);
-    for (const alloc of input.allocations) {
-      totalAllocatedKg = totalAllocatedKg.plus(alloc.allocatedKg);
+    if (netWeight.lte(0)) {
+      throw new BadRequestError('Net weight (gross - tare) must be greater than 0 kg');
     }
 
-    // Execute in transaction: validate each lot's available balance and deduct
-    return prisma.$transaction(async (tx) => {
-      // 1. Validate & Reserve Lots
-      for (const alloc of input.allocations) {
-        const lot = await tx.paddyLot.findUnique({
-          where: { id: alloc.lotId },
-          include: { purchase: true },
-        });
-
-        if (!lot) {
-          throw new NotFoundError(`Lot with ID '${alloc.lotId}' not found`);
-        }
-
-        const remaining = new Decimal(lot.remainingWeightKg.toString());
-        const toAllocate = new Decimal(alloc.allocatedKg);
-
-        if (toAllocate.greaterThan(remaining)) {
-          throw new BadRequestError(
-            `Cannot allocate ${alloc.allocatedKg}kg from Lot ${lot.lotNumber}. Available: ${remaining}kg.`
-          );
-        }
-
-        const newRemaining = remaining.minus(toAllocate);
-        const newAllocated = new Decimal(lot.allocatedWeightKg.toString()).plus(toAllocate);
-
-        await tx.paddyLot.update({
-          where: { id: alloc.lotId },
-          data: {
-            allocatedWeightKg: newAllocated.toNumber(),
-            remainingWeightKg: newRemaining.toNumber(),
-            isExhausted: newRemaining.isZero(),
-          },
-        });
-      }
-
-      // 2. Create Truck Dispatch
-      const dispatch = await tx.truckDispatch.create({
-        data: {
-          dispatchNumber: input.dispatchNumber,
-          millId: input.millId,
-          contractId: input.contractId,
-          dispatchDate: input.dispatchDate ? new Date(input.dispatchDate) : new Date(),
-          truckNumber: input.truckNumber,
-          driverName: input.driverName,
-          driverPhone: input.driverPhone && input.driverPhone.trim().length > 0 ? input.driverPhone.trim() : null,
-          totalSacks: input.totalSacks,
-          grossWeightKg: input.grossWeightKg,
-          tareWeightKg: input.tareWeightKg,
-          netWeightKg: netWeight.toNumber(),
-          transportCost: input.transportCost,
-          loadingLaborCost: input.loadingLaborCost,
-          otherExpenses: input.otherExpenses,
-          status: 'IN_TRANSIT',
-          createdById: userId,
-          allocations: {
-            create: input.allocations.map((a) => ({
-              lotId: a.lotId,
-              allocatedKg: a.allocatedKg,
-              sacksCount: a.sacksCount,
-            })),
-          },
-        },
-        include: {
-          allocations: true,
-        },
-      });
-
-      return dispatch;
+    // Simple dispatch: no warehouse lot tracing or quantity locking required.
+    // Total sold & remaining paddy are computed dynamically as Purchased - Dispatched.
+    return prisma.truckDispatch.create({
+      data: {
+        dispatchNumber: input.dispatchNumber,
+        millId: input.millId,
+        contractId: input.contractId,
+        dispatchDate: input.dispatchDate ? new Date(input.dispatchDate) : new Date(),
+        truckNumber: input.truckNumber,
+        driverName: input.driverName,
+        driverPhone: input.driverPhone && input.driverPhone.trim().length > 0 ? input.driverPhone.trim() : null,
+        totalSacks: input.totalSacks,
+        grossWeightKg: input.grossWeightKg,
+        tareWeightKg: input.tareWeightKg,
+        netWeightKg: netWeight.toNumber(),
+        transportCost: input.transportCost,
+        loadingLaborCost: input.loadingLaborCost,
+        otherExpenses: input.otherExpenses,
+        status: 'IN_TRANSIT',
+        createdById: userId,
+      },
+      include: {
+        allocations: true,
+      },
     });
   }
 

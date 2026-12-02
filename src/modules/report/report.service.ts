@@ -4,37 +4,46 @@ import { LedgerService } from '../ledger/ledger.service';
 
 export class ReportService {
   static async getDashboardSummary() {
-    // 1. Stock Status
-    const lots = await prisma.paddyLot.findMany();
-    let totalPurchasedKg = new Decimal(0);
-    let totalAllocatedKg = new Decimal(0);
-    let totalInWarehouseKg = new Decimal(0);
-
-    for (const lot of lots) {
-      totalPurchasedKg = totalPurchasedKg.plus(lot.initialWeightKg.toString());
-      totalAllocatedKg = totalAllocatedKg.plus(lot.allocatedWeightKg.toString());
-      totalInWarehouseKg = totalInWarehouseKg.plus(lot.remainingWeightKg.toString());
-    }
-
-    // 2. Dispatches in transit
-    const inTransitDispatches = await prisma.truckDispatch.findMany({
-      where: { status: 'IN_TRANSIT' },
-    });
-    let totalInTransitKg = new Decimal(0);
-    for (const d of inTransitDispatches) {
-      totalInTransitKg = totalInTransitKg.plus(d.netWeightKg.toString());
-    }
-
-    // 3. Purchase Totals
+    // 1. Simple Stock Status (No warehouse lot tracing)
+    // Total Purchased - Total Sold/Dispatched = Remaining Paddy
     const purchases = await prisma.paddyPurchase.findMany({
-      select: { totalAmount: true },
+      select: { netWeightKg: true, totalAmount: true },
     });
+    let totalPurchasedKg = new Decimal(0);
     let totalPurchaseCostNpr = new Decimal(0);
     for (const p of purchases) {
+      totalPurchasedKg = totalPurchasedKg.plus(p.netWeightKg.toString());
       totalPurchaseCostNpr = totalPurchaseCostNpr.plus(p.totalAmount.toString());
     }
 
-    // 4. Mill Settlement Totals
+    // 2. All Dispatches (Sold / Dispatched & In-Transit + Logistics Expenses)
+    const dispatches = await prisma.truckDispatch.findMany({
+      select: {
+        netWeightKg: true,
+        status: true,
+        transportCost: true,
+        loadingLaborCost: true,
+        otherExpenses: true,
+      },
+    });
+    let totalDispatchedKg = new Decimal(0);
+    let totalInTransitKg = new Decimal(0);
+    let totalDispatchExpensesNpr = new Decimal(0);
+    for (const d of dispatches) {
+      const net = new Decimal(d.netWeightKg.toString());
+      totalDispatchedKg = totalDispatchedKg.plus(net);
+      if (d.status === 'IN_TRANSIT') {
+        totalInTransitKg = totalInTransitKg.plus(net);
+      }
+      totalDispatchExpensesNpr = totalDispatchExpensesNpr
+        .plus(d.transportCost.toString())
+        .plus(d.loadingLaborCost.toString())
+        .plus(d.otherExpenses.toString());
+    }
+
+    const totalRemainingKg = Decimal.max(0, totalPurchasedKg.minus(totalDispatchedKg));
+
+    // 3. Mill Settlement Totals
     const settlements = await prisma.millSettlement.findMany({
       select: {
         netPayableByMill: true,
@@ -52,25 +61,13 @@ export class ReportService {
       totalAcceptedByMillsKg = totalAcceptedByMillsKg.plus(s.finalAcceptedKg.toString());
     }
 
-    // 5. Total Expenses
+    // 4. Total Expenses
     const expenses = await prisma.businessExpense.findMany({
       select: { amount: true },
     });
     let totalOperatingExpensesNpr = new Decimal(0);
     for (const e of expenses) {
       totalOperatingExpensesNpr = totalOperatingExpensesNpr.plus(e.amount.toString());
-    }
-
-    // Dispatch transport/labor expenses
-    const dispatches = await prisma.truckDispatch.findMany({
-      select: { transportCost: true, loadingLaborCost: true, otherExpenses: true },
-    });
-    let totalDispatchExpensesNpr = new Decimal(0);
-    for (const d of dispatches) {
-      totalDispatchExpensesNpr = totalDispatchExpensesNpr
-        .plus(d.transportCost.toString())
-        .plus(d.loadingLaborCost.toString())
-        .plus(d.otherExpenses.toString());
     }
 
     // 6. Outstanding Farmer Liabilities & Mill Receivables
@@ -112,7 +109,8 @@ export class ReportService {
     return {
       inventory: {
         totalPurchasedKg: totalPurchasedKg.toNumber(),
-        totalInWarehouseKg: totalInWarehouseKg.toNumber(),
+        totalDispatchedKg: totalDispatchedKg.toNumber(),
+        totalInWarehouseKg: totalRemainingKg.toNumber(),
         totalInTransitKg: totalInTransitKg.toNumber(),
         totalAcceptedByMillsKg: totalAcceptedByMillsKg.toNumber(),
         totalShortageKg: totalShortageKg.toNumber(),
@@ -172,7 +170,12 @@ export class ReportService {
       const purchase = alloc.lot.purchase;
       const allocatedKg = new Decimal(alloc.allocatedKg.toString());
       const rate = new Decimal(purchase.rate.toString());
-      const effectiveRatePerKg = purchase.rateUnit === 'QUINTAL' ? rate.dividedBy(100) : rate;
+      const effectiveRatePerKg =
+        purchase.rateUnit === 'QUINTAL'
+          ? rate.dividedBy(100)
+          : purchase.rateUnit === 'MAN'
+            ? rate.dividedBy(40)
+            : rate;
       const costForThisAlloc = allocatedKg.times(effectiveRatePerKg);
 
       totalPaddyPurchaseCost = totalPaddyPurchaseCost.plus(costForThisAlloc);

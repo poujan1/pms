@@ -1,5 +1,9 @@
 import { prisma } from '../../config/database';
-import { CreateMachineInput, LogHarvesterWorkInput } from './harvester.schema';
+import {
+  CreateMachineInput,
+  LogHarvesterWorkInput,
+  UpdateHarvesterWorkInput,
+} from './harvester.schema';
 import { NotFoundError } from '../../utils/appError';
 import { Prisma } from '@prisma/client';
 import { Decimal } from 'decimal.js';
@@ -152,6 +156,122 @@ export class HarvesterService {
       }
 
       return workLog;
+    });
+  }
+
+  static async updateWork(id: string, input: UpdateHarvesterWorkInput) {
+    const existing = await prisma.harvesterWork.findUnique({
+      where: { id },
+      include: {
+        farmer: true,
+        machine: true,
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundError('Harvester work log not found');
+    }
+
+    const workDate = input.workDate ? new Date(input.workDate) : existing.workDate;
+    const durationMinutes =
+      input.durationMinutes ??
+      existing.durationMinutes ??
+      Math.round(Number(existing.workQuantity) * 60);
+    const hourlyRate =
+      input.hourlyRate ??
+      Number(existing.hourlyRate ?? existing.ratePerUnit);
+
+    const hours = new Decimal(durationMinutes).dividedBy(60);
+    const totalCharge = hours.times(new Decimal(hourlyRate)).toDecimalPlaces(2);
+    const workQuantity = hours.toDecimalPlaces(2).toNumber();
+    const landArea =
+      input.landArea !== undefined ? input.landArea : existing.landArea;
+    const notes = input.notes !== undefined ? input.notes : existing.notes;
+
+    return prisma.$transaction(async (tx) => {
+      const updated = await tx.harvesterWork.update({
+        where: { id },
+        data: {
+          workDate,
+          landArea,
+          durationMinutes,
+          hourlyRate,
+          workQuantity,
+          ratePerUnit: hourlyRate,
+          totalCharge: totalCharge.toNumber(),
+          notes,
+        },
+        include: {
+          farmer: { select: { id: true, name: true, code: true } },
+          machine: { select: { id: true, name: true, operatorName: true } },
+          purchase: { select: { id: true, purchaseNumber: true } },
+        },
+      });
+
+      const timeDesc = `${durationMinutes} mins`;
+      const landDesc = landArea ? ` [${landArea}]` : '';
+
+      if (existing.chargeHandling === 'FARMER_DEDUCTION') {
+        const ledgerEntry = await tx.ledgerEntry.findFirst({
+          where: {
+            partyType: 'FARMER',
+            farmerId: existing.farmerId,
+            referenceType: 'HARVESTER',
+            referenceId: existing.id,
+          },
+        });
+
+        const description = `Harvester charge deducted (${timeDesc}${landDesc} @ NPR ${hourlyRate}/hr - ${existing.machine.name})`;
+
+        if (ledgerEntry) {
+          await tx.ledgerEntry.update({
+            where: { id: ledgerEntry.id },
+            data: {
+              transactionDate: workDate,
+              amount: new Prisma.Decimal(totalCharge.toNumber()),
+              description,
+            },
+          });
+        } else {
+          await tx.ledgerEntry.create({
+            data: {
+              partyType: 'FARMER',
+              farmerId: existing.farmerId,
+              transactionDate: workDate,
+              entryType: 'DEBIT',
+              amount: new Prisma.Decimal(totalCharge.toNumber()),
+              balanceAfter: new Prisma.Decimal(0),
+              referenceType: 'HARVESTER',
+              referenceId: existing.id,
+              description,
+            },
+          });
+        }
+
+        await LedgerService.recalculateFarmerLedger(existing.farmerId, tx);
+      } else {
+        // Best-effort sync of matching COMPANY_EXPENSE record if it exists
+        const matchingExpense = await tx.businessExpense.findFirst({
+          where: {
+            expenseDate: existing.workDate,
+            amount: existing.totalCharge,
+            notes: { contains: existing.farmer.name },
+          },
+        });
+
+        if (matchingExpense) {
+          await tx.businessExpense.update({
+            where: { id: matchingExpense.id },
+            data: {
+              expenseDate: workDate,
+              amount: new Prisma.Decimal(totalCharge.toNumber()),
+              notes: `Harvester machine cost (${timeDesc}${landDesc} - ${existing.machine.name}) for farmer ${existing.farmer.name}`,
+            },
+          });
+        }
+      }
+
+      return updated;
     });
   }
 

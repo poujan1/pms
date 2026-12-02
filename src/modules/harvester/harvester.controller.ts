@@ -50,6 +50,19 @@ export class HarvesterController {
     }
   }
 
+  static async updateWork(req: Request, res: Response, next: NextFunction) {
+    try {
+      const log = await HarvesterService.updateWork(req.params.id, req.body);
+      return sendResponse({
+        res,
+        message: 'Harvester work log updated and accounts recalculated',
+        data: log,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async getSummary(req: Request, res: Response, next: NextFunction) {
     try {
       const summary = await HarvesterService.getSummary();

@@ -20,7 +20,7 @@ export const createDispatchSchema = z.object({
   transportCost: z.number().min(0).default(0),
   loadingLaborCost: z.number().min(0).default(0),
   otherExpenses: z.number().min(0).default(0),
-  allocations: z.array(lotAllocationSchema).min(1, 'Must allocate at least one lot'),
+  allocations: z.array(lotAllocationSchema).optional(),
 });
 
 export const updateDispatchSchema = z.object({
