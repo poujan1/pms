@@ -39,7 +39,12 @@ export class DispatchService {
             },
           },
         },
-        settlement: true,
+        settlement: {
+          include: {
+            items: true,
+            deductions: true,
+          },
+        },
         createdBy: { select: { id: true, fullName: true, username: true } },
       },
     });
@@ -66,6 +71,7 @@ export class DispatchService {
         },
         settlement: {
           include: {
+            items: true,
             deductions: true,
           },
         },
@@ -206,7 +212,12 @@ export class DispatchService {
     const dispatch = await prisma.truckDispatch.findUnique({
       where: { id },
       include: {
-        settlement: true,
+        settlement: {
+          include: {
+            items: true,
+            deductions: true,
+          },
+        },
         allocations: {
           include: { lot: true },
         },
